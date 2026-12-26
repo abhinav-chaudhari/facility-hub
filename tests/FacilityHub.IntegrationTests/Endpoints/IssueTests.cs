@@ -40,21 +40,33 @@ public class IssueTests(ApiFixture api) : IntegrationTest(api)
     }
 
     [Fact]
-    public async Task KnownDefectOnlyTheFirstLogEntryIsSaved()
+    public async Task EveryLogEntryIsSavedWithTheActorNameAndNotes()
     {
-        // Entity Framework does not notice entries added to the log of an issue that was loaded from the database.
         var scenario = await CreateScenarioAsync();
         var path = $"/api/issues/{await ReportIssueAsync(scenario.Tenant, scenario.FacilityId)}";
         await scenario.Manager.PatchAsync($"{path}/validate", new { notes = "Seen" }).StatusAsync(200);
-        await scenario.Manager.PatchAsync($"{path}/schedule-repair", new { }).StatusAsync(200);
+        await scenario.Owner.PatchAsync($"{path}/schedule-repair",
+            new { notes = "Booked", repairerName = "Bob", repairerPhoneNumber = "0900" }).StatusAsync(200);
+        await scenario.Manager.PatchAsync($"{path}/mark-as-repaired", new { notes = "Done" }).StatusAsync(200);
+        await scenario.Tenant.PatchAsync($"{path}/close").StatusAsync(200);
 
         var log = await scenario.Tenant.GetAsync($"{path}/logs").JsonAsync(200);
+        var entries = log.EnumerateArray().ToArray();
 
-        var entries = log.EnumerateArray().ToList();
-        entries.Must().HaveCount(1);
-        var entry = entries.Single();
-        entry.Text("transitionedTo").Must().Be("Filed");
-        entry.GetProperty("loggedAt").GetDateTimeOffset()
+        entries.SkipLast(1).Select(x => (x.Text("transitionedFrom"), x.Text("transitionedTo"), x.Text("notes")))
+            .Must().BeSequenceEqual(
+            [
+                ("Repaired", "Closed", "Transitioned By: Tara Tenant\n"),
+                ("RepairScheduled", "Repaired", "Transitioned By: Mary Manager\nDone"),
+                ("Validated", "RepairScheduled", "Transitioned By: Olu Owner\nBooked"),
+                ("Filed", "Validated", "Transitioned By: Mary Manager\nSeen")
+            ]);
+
+        var filed = entries[^1];
+        filed.Text("transitionedFrom").VerifyNullable().BeNull();
+        filed.Text("transitionedTo").Must().Be("Filed");
+        filed.Text("notes").VerifyNullable().BeNull();
+        filed.GetProperty("loggedAt").GetDateTimeOffset()
             .Must().BeWithin(TimeSpan.FromMinutes(1), DateTimeOffset.UtcNow);
     }
 

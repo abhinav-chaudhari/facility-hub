@@ -126,14 +126,13 @@ public class IssueTests
     }
 
     [Fact]
-    public void KnownDefectLogNotesContainATypeNameInsteadOfTheManagersName()
+    public void LogNotesContainTheManagersName()
     {
         var issue = TestData.Issue();
 
         issue.Validate(_manager, "Confirmed");
 
-        // Issue formats the FullName method itself instead of calling it.
-        issue.Log[^1].Notes.Must().Be("Transitioned By: System.Func`1[System.String]\nConfirmed");
+        issue.Log[^1].Notes.Must().Be("Transitioned By: Ada Lovelace\nConfirmed");
     }
 
     private Issue IssueInStatus(IssueStatus status)
