@@ -120,16 +120,26 @@ public class AccountTests(ApiFixture api) : IntegrationTest(api)
         Assert.Empty(Api.Emails.SentTo(emailAddress));
     }
 
-    [Fact]
-    public async Task Known_defect_reset_request_ignores_an_email_address_with_surrounding_spaces()
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Password_reset_normalises_email_address(
+        bool uppercase, bool surroundingSpaces)
     {
         var user = await RegisterAsync();
 
-        // Login trims the address, but the reset request only changes it to lower case.
-        await RequestResetAsync($" {user.EmailAddress} ").StatusAsync(204);
-        Assert.Empty(Api.Emails.SentTo(user.EmailAddress));
+        var emailAddress = uppercase
+            ? user.EmailAddress.ToUpperInvariant()
+            : user.EmailAddress;
 
-        await RequestResetAsync(user.EmailAddress.ToUpperInvariant()).StatusAsync(204);
+        if (surroundingSpaces)
+        {
+            emailAddress = $" {emailAddress} ";
+        }
+
+        await RequestResetAsync(emailAddress).StatusAsync(204);
+
         Assert.Single(Api.Emails.SentTo(user.EmailAddress));
     }
 
