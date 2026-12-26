@@ -1,0 +1,102 @@
+# Architecture
+
+Facility Hub is a single-host web application. An ASP.NET Core (.NET 10) server provides the REST API and serves the Angular web client, backed by PostgreSQL with PostGIS and external services for file storage, email and error monitoring.
+
+## High-level overview
+
+```text
+Browser (Angular 17 + CoreUI + Leaflet)
+        │
+        │  HTTPS / JSON + JWT Bearer
+        ▼
+ASP.NET Core API (facilityhub/)
+  ├── Controllers        HTTP endpoints, auth and request routing
+  ├── Validators         FluentValidation request checks
+  ├── Services           Business logic and external integrations
+  ├── DataContext        EF Core + Npgsql + NetTopologySuite
+  └── Templates          Embedded Handlebars email templates
+        │
+        ├──► PostgreSQL + PostGIS   (facilities, users, tenancies, issues, documents)
+        ├──► Cloudinary             (document and image uploads)
+        ├──► Mailgun                (invitations and password-reset emails)
+        └──► Sentry                 (optional error monitoring)
+```
+
+## Backend (`facilityhub/`)
+
+### Entry point and pipeline
+
+`Startup.cs` wires up the application:
+
+- **Routing and JSON:** lowercase URLs, string-based enum serialisation, and formatted validation error responses via `ActionContextExtensions`.
+- **Validation:** FluentValidation validators are registered automatically from the assembly and run before controller actions.
+- **Authentication:** stateless JWT bearer tokens (`JwtBearerDefaults`) signed with a symmetric key from `SECRET`. Passwords are hashed with BCrypt in `User`.
+- **Mapping:** Mapster (`Mappings.cs`) maps between domain entities and response DTOs.
+- **API documentation:** Swagger / OpenAPI is generated with Swashbuckle and served at `/swagger`.
+- **Database migrations:** `DatabaseMigrationService` runs as a hosted service on startup to apply pending Entity Framework Core migrations automatically.
+- **SPA fallback:** unmatched routes fall back to `index.html` so Angular's client-side router can handle them.
+
+### Controllers
+
+All API controllers inherit from `ApiController` and map cleanly to the main domain areas:
+
+| Controller | Responsibility |
+| --- | --- |
+| `AuthController` | Registration, sign-in, forgot-password and password reset |
+| `UsersController` | Current user profile and password updates |
+| `FacilitiesController` | Creating and viewing facilities, managing tenants, documents and facility-scoped issues |
+| `InvitationsController` | Sending and responding to owner, manager and tenant invitations |
+| `IssuesController` | Viewing issues and transitioning issue status |
+| `StatisticsController` | Dashboard summary counts for the signed-in user |
+
+### Services
+
+Business logic lives behind interfaces in `Services/Interfaces/` with implementations in `Services/Implementations/`:
+
+- `UserService`, `FacilityService`, `IssueService`, `DocumentService`, `StatisticService` handle domain operations against `FacilityHubDbContext`.
+- `CloudinaryService` (`IMediaHandlerService`) uploads and deletes files in Cloudinary, storing the returned external ID on `Document`.
+- `MailgunEmailService` (`IEmailService`) renders embedded Handlebars templates (`Templates/*.hbs`) and sends mail through Mailgun.
+
+### Data model
+
+`FacilityHubDbContext` configures six main tables (`Users`, `Facilities`, `FacilityInvitations`, `Tenants`, `Issues`, `Documents`), using `uuid-ossp` for UUID primary keys and `DateTimeOffsetConverter` to store timestamps consistently.
+
+- **User and Facility:** a user can own many facilities (`Owned`) and manage many facilities (`Managed`) through many-to-many relationships. Facilities store geographic coordinates using PostGIS / NetTopologySuite.
+- **Tenant and TenancyHistory:** a facility can have an active `Tenant` (linked to a `User` once an invitation is accepted) along with tenancy start/end dates and historical records.
+- **Document:** metadata and Cloudinary references attached to facilities or issues.
+- **Issue:** each issue has a short 8-character `Code`, description, location, optional remedial action, attached `Documents`, optional `Repairer` contact details, and an append-only `Log` (`IssueLogEntry`) recording every status change.
+
+### Issue lifecycle
+
+Status transitions are enforced directly on the `Issue` entity:
+
+```text
+Filed ──► Duplicate
+  │
+  ▼
+Validated ──► RepairScheduled ──► Repaired ──► Closed (tenant only)
+```
+
+- Managers validate a freshly filed issue (or mark it as a duplicate), schedule a repair with repairer contact details, and mark it as repaired.
+- Only the tenant who filed the issue can close it once it is marked repaired.
+
+## Frontend (`facilityhub/ClientApp/`)
+
+The web client is an Angular 17 application styled with CoreUI and Quicksand typography, using Leaflet (`@asymmetrik/ngx-leaflet`) to display facility locations on maps.
+
+It is split into three routed feature modules:
+
+- **`public/`:** landing page and public navigation.
+- **`auth/`:** sign-in, registration, forgot-password and password-reset flows.
+- **`dashboard/`:** authenticated workspace containing the summary dashboard, facilities list and details (map, tenant info, documents, issue reporting), issues list and details (status transitions and activity log), and user profile.
+
+Cross-cutting behaviour lives in `app/interceptors/` and `app/services/`:
+
+- `auth.guard.ts` protects dashboard routes.
+- `auth.interceptor.ts` attaches the JWT bearer token to outgoing API requests.
+- `error.interceptor.ts` handles API errors and signs the user out on authentication failures.
+
+## Development and production builds
+
+- **Development:** `dotnet run --project facilityhub` launches the ASP.NET Core API and uses `Microsoft.AspNetCore.SpaProxy` to start and proxy the Angular dev server (`npm start` on `https://localhost:44485`).
+- **Production / Docker:** `facilityhub.csproj` runs `npm install` and `npm run build -- --configuration production` during `dotnet publish`, copying the compiled Angular bundle into `wwwroot/` so the ASP.NET Core server serves both the API and the static client from a single container.

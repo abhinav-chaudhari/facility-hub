@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="facilityhub/ClientApp/src/assets/logo/white-transparent.svg">
+    <source media="(prefers-color-scheme: light)" srcset="facilityhub/ClientApp/src/assets/logo/main-transparent.svg">
+    <img alt="Facility Hub logo" src="facilityhub/ClientApp/src/assets/logo/main-transparent.svg" width="120">
+  </picture>
+</p>
+
 # Facility Hub
 
 [![Build](https://github.com/bolorundurowb/facility-hub/actions/workflows/build.yaml/badge.svg)](https://github.com/bolorundurowb/facility-hub/actions/workflows/build.yaml)
