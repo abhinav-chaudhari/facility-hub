@@ -35,15 +35,31 @@ public class ServiceTests(ApiFixture api) : IntegrationTest(api)
     }
 
     [Fact]
-    public async Task KnownDefectOwnersSeeEveryIssueCountedAsResolved()
+    public async Task OwnersCountOnlyClosedOrDuplicateIssuesAsResolved()
     {
         var scenario = await CreateScenarioAsync();
-        await ReportIssueAsync(scenario.Tenant, scenario.FacilityId);
+        var filedId = await ReportIssueAsync(scenario.Tenant, scenario.FacilityId);
 
-        // The filter has no brackets around the manager and owner checks, so the status is ignored for owners.
         (await StatisticsAsync(scenario.Owner)).Must().Be(
             new StatisticsDto(FacilitiesRented: 0, FacilitiesOwned: 1, FacilitiesManaged: 0, IssuesFiled: 0,
-                IssuesManaged: 1, IssuesResolved: 1));
+                IssuesManaged: 1, IssuesResolved: 0));
+
+        var duplicateId = await ReportIssueAsync(scenario.Tenant, scenario.FacilityId);
+        await scenario.Manager.PatchAsync($"/api/issues/{duplicateId}/mark-as-duplicate", new { }).StatusAsync(200);
+
+        (await StatisticsAsync(scenario.Owner)).Must().Be(
+            new StatisticsDto(FacilitiesRented: 0, FacilitiesOwned: 1, FacilitiesManaged: 0, IssuesFiled: 0,
+                IssuesManaged: 2, IssuesResolved: 1));
+
+        var path = $"/api/issues/{filedId}";
+        await scenario.Manager.PatchAsync($"{path}/validate", new { }).StatusAsync(200);
+        await scenario.Manager.PatchAsync($"{path}/schedule-repair", new { }).StatusAsync(200);
+        await scenario.Manager.PatchAsync($"{path}/mark-as-repaired", new { }).StatusAsync(200);
+        await scenario.Tenant.PatchAsync($"{path}/close").StatusAsync(200);
+
+        (await StatisticsAsync(scenario.Owner)).Must().Be(
+            new StatisticsDto(FacilitiesRented: 0, FacilitiesOwned: 1, FacilitiesManaged: 0, IssuesFiled: 0,
+                IssuesManaged: 2, IssuesResolved: 2));
     }
 
     [Fact]
