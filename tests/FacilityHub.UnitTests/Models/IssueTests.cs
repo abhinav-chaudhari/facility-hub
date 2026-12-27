@@ -22,19 +22,20 @@ public class IssueTests
     }
 
     [Theory]
-    [InlineData(IssueStatus.Filed, true, true, false, false)]
-    [InlineData(IssueStatus.Validated, false, false, false, false)]
-    [InlineData(IssueStatus.RepairScheduled, false, false, true, false)]
-    [InlineData(IssueStatus.Repaired, false, false, false, true)]
-    [InlineData(IssueStatus.Closed, false, false, false, false)]
-    [InlineData(IssueStatus.Duplicate, false, false, false, false)]
+    [InlineData(IssueStatus.Filed, true, true, false, false, false)]
+    [InlineData(IssueStatus.Validated, false, false, true, false, false)]
+    [InlineData(IssueStatus.RepairScheduled, false, false, false, true, false)]
+    [InlineData(IssueStatus.Repaired, false, false, false, false, true)]
+    [InlineData(IssueStatus.Closed, false, false, false, false, false)]
+    [InlineData(IssueStatus.Duplicate, false, false, false, false, false)]
     public void AllowedTransitionsDependOnTheStatus(IssueStatus status, bool canValidate, bool canMarkAsDuplicate,
-        bool canMarkAsRepaired, bool canClose)
+        bool canScheduleRepair, bool canMarkAsRepaired, bool canClose)
     {
         var issue = IssueInStatus(status);
 
         issue.CanValidate().Must().Be(canValidate);
         issue.CanMarkAsDuplicate().Must().Be(canMarkAsDuplicate);
+        issue.CanScheduleRepair().Must().Be(canScheduleRepair);
         issue.CanMarkAsRepaired().Must().Be(canMarkAsRepaired);
         issue.CanClose(_tenantUser).Must().Be(canClose);
     }
@@ -68,6 +69,7 @@ public class IssueTests
     public void NobodyCanCloseAnIssueFiledByATenantWithoutAnAccount()
     {
         var issue = TestData.Issue(tenantUser: null);
+        issue.Validate(_manager, null);
         issue.ScheduleRepair(_manager, null, null, null!);
         issue.MarkRepaired(_manager, null);
 
@@ -78,9 +80,11 @@ public class IssueTests
     public void ScheduleRepairRecordsTheRepairer()
     {
         var issue = TestData.Issue();
+        issue.Validate(_manager, null);
 
         issue.ScheduleRepair(_manager, null, "Bob", "0900");
 
+        issue.Status.Must().Be(IssueStatus.RepairScheduled);
         issue.Repairer.VerifyNullable().NotBeNull();
         issue.Repairer!.Name.Must().Be("Bob");
         issue.Repairer.PhoneNumber.Must().Be("0900");
@@ -88,16 +92,16 @@ public class IssueTests
 
     [Theory]
     [InlineData(IssueStatus.Filed)]
+    [InlineData(IssueStatus.RepairScheduled)]
     [InlineData(IssueStatus.Repaired)]
     [InlineData(IssueStatus.Closed)]
     [InlineData(IssueStatus.Duplicate)]
-    public void KnownDefectRepairCanBeScheduledFromAnyStatus(IssueStatus status)
+    public void ScheduleRepairThrowsUnlessTheIssueIsValidated(IssueStatus status)
     {
         var issue = IssueInStatus(status);
 
-        issue.ScheduleRepair(_manager, null, "Bob", "0900");
-
-        issue.Status.Must().Be(IssueStatus.RepairScheduled);
+        Ensure.Throws<InvalidOperationException>(() => issue.ScheduleRepair(_manager, null, "Bob", "0900"));
+        issue.Status.Must().Be(status);
     }
 
     [Fact]
@@ -122,14 +126,13 @@ public class IssueTests
     }
 
     [Fact]
-    public void KnownDefectLogNotesContainATypeNameInsteadOfTheManagersName()
+    public void LogNotesContainTheManagersName()
     {
         var issue = TestData.Issue();
 
         issue.Validate(_manager, "Confirmed");
 
-        // Issue formats the FullName method itself instead of calling it.
-        issue.Log[^1].Notes.Must().Be("Transitioned By: System.Func`1[System.String]\nConfirmed");
+        issue.Log[^1].Notes.Must().Be("Transitioned By: Ada Lovelace\nConfirmed");
     }
 
     private Issue IssueInStatus(IssueStatus status)
@@ -147,13 +150,16 @@ public class IssueTests
                 issue.MarkAsDuplicate(_manager, null);
                 break;
             case IssueStatus.RepairScheduled:
+                issue.Validate(_manager, null);
                 issue.ScheduleRepair(_manager, null, null, null!);
                 break;
             case IssueStatus.Repaired:
+                issue.Validate(_manager, null);
                 issue.ScheduleRepair(_manager, null, null, null!);
                 issue.MarkRepaired(_manager, null);
                 break;
             case IssueStatus.Closed:
+                issue.Validate(_manager, null);
                 issue.ScheduleRepair(_manager, null, null, null!);
                 issue.MarkRepaired(_manager, null);
                 issue.Close(_tenantUser);

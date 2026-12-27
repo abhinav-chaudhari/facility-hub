@@ -70,8 +70,13 @@ public class Issue : Entity
         TransitionToStatus(manager, IssueStatus.Validated, notes);
     }
 
+    public bool CanScheduleRepair() => Status is IssueStatus.Validated;
+
     public void ScheduleRepair(User manager, string? notes, string? repairerName, string repairerPhoneNumber)
     {
+        if (!CanScheduleRepair())
+            throw new InvalidOperationException("Only validated issues can be scheduled for repair");
+
         TransitionToStatus(manager, IssueStatus.RepairScheduled, notes);
         Repairer = new ContactInformation(repairerName, repairerPhoneNumber);
     }
@@ -103,8 +108,10 @@ public class Issue : Entity
         var previousStatus = Status;
         Status = transitionTo;
 
-        Log ??= [];
-        Log.Add(new IssueLogEntry(previousStatus, Status, $"Transitioned By: {manager.FullName}\n{notes}"));
+        var entry = new IssueLogEntry(previousStatus, Status,
+            $"Transitioned By: {manager.FullName()}\n{notes}");
+        // Assign a new list so that Entity Framework saves later entries after the issue is loaded.
+        Log = [.. Log ?? [], entry];
     }
 
     #endregion

@@ -39,12 +39,21 @@ public class EmailTests
     [Fact]
     public async Task InvitationEmailNamesTheFacilityRoleAndInviter()
     {
+        var invitationId = Guid.NewGuid();
+        var claimToken = Guid.NewGuid();
+        var expiresAt = new DateTimeOffset(2027, 1, 2, 15, 4, 0, TimeSpan.Zero);
+
         var email = await EmailTemplateHelpers.GetFacilityContributorInvitationEmailAsync("Grace", null, "Palm Court",
-            "Facility Owner");
+            "Facility Owner", invitationId, claimToken, expiresAt);
 
         email.Subject.Must().Be("You have been invited to a facility");
         email.Content.Must().Contain("Palm Court");
         email.Content.Must().Contain("a Facility Owner by Someone.");
+        email.Content.Must().Contain(invitationId.ToString());
+        email.Content.Must().Contain(claimToken.ToString());
+        email.Content.Must().Contain("2 January 2027 at 15:04 UTC");
+        email.Content.Must().Contain($"/api/invitations/{invitationId}/validate");
+        email.Content.Must().Contain($"/api/invitations/{invitationId}/claim");
         WebUtility.HtmlDecode(email.Content).Must().Contain(TestEnvironment.FrontendUrl);
     }
 
@@ -52,7 +61,7 @@ public class EmailTests
     public async Task ValuesAreHtmlEncoded()
     {
         var email = await EmailTemplateHelpers.GetFacilityContributorInvitationEmailAsync(null, "Ada",
-            "<script>alert(1)</script>", "Facility Owner");
+            "<script>alert(1)</script>", "Facility Owner", Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow);
 
         email.Content.Must().NotContain("<script>alert(1)</script>");
     }
